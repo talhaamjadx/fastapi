@@ -1,5 +1,5 @@
 from fastapi import APIRouter, BackgroundTasks, Body, status;
-from app.routers import users;
+from app.routers import users, items;
 from app.utils.auth import authenticator;
 from collections.abc import AsyncIterable, Iterable;
 from pydantic import BaseModel;
@@ -12,6 +12,7 @@ from pathlib import Path;
 router = APIRouter(prefix="/api", tags=["api"]);
 
 router.include_router(users.router);
+router.include_router(items.router);
 
 router.add_api_route("/token", authenticator, methods=["POST"]);
     
