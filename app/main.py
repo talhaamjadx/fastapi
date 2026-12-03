@@ -8,15 +8,17 @@ from fastapi.staticfiles import StaticFiles;
 from fastapi.responses import HTMLResponse;
 from contextlib import asynccontextmanager;
 from app.database.db_connection import engine;
-import app.database.orm.models;
-from app.database.orm.base import Base;
+# import app.database.orm.models;
+import app.database;
+# from app.database.orm.base import Base;
+from app.database.metadata import metadata_obj;
 
 
 @asynccontextmanager
 async def lifecycle(app: FastAPI):
     print("code executed before the application starts");
     # creates table on the connected DB from the engine
-    Base.metadata.create_all(engine);
+    metadata_obj.create_all(engine);
     yield;
     print("code exexuted after the app has shutdown");
     
