@@ -1,4 +1,4 @@
-from pydantic.alias_generators import to_camel, to_snake
+from pydantic.alias_generators import to_camel
 from enum import Enum
 from fastapi import APIRouter, status, Form;
 from app.database.db_connection import engine;
@@ -8,7 +8,8 @@ from pydantic import BaseModel, Field, ConfigDict;
 from typing import Annotated;
 from app.database.item import item;
 from app.database.user import user;
-from sqlalchemy import insert;
+from sqlalchemy import insert, select;
+from app.database.orm.models.item import Item as ItemORM;
 
 router = APIRouter(prefix="/items");
 from sqlalchemy.orm import Session; # we can use session in place of engine.connect like Session(engine)
@@ -35,7 +36,7 @@ def insert_items_table(item: Annotated[Item, Form()]) -> JSONResponse:
     # begin auto commits as soon as the context manager is exited
     with engine.begin() as conn:
         conn.execute(
-    text("INSERT INTO items (id, name) VALUES (:id, :name)"), # 'text' is like executing a raw SQL query. We should aboud using pything string literals here, instead insert variables using parametets with ":"
+    text("INSERT INTO items (id, name) VALUES (:id, :name)"), # 'text' is like executing a raw SQL query. We should avoid using python string literals here, instead insert variables using parameters with ":"
     {"id": item.id, "name": item.name}, # execute accepts a second argument where we can specify which paramters values to insert into the string above. It can be a regular dictionary or a list of dictionaries if we want to insert multiple records
 )
     return {
@@ -69,8 +70,8 @@ class ItemModel(BaseModel):
     user_id: int;
     
     model_config = ConfigDict(
-        alias_generator=to_camel,
-        populate_by_name=True
+        alias_generator=to_camel, # an alias is an alternate name, so basically with to_camel we are saying that convert the fields to camel case and use these as aliases for the model
+        populate_by_name=True # for populating model we can use both alias and the actual field name so both snake and camel in this case
     )
     
 @router.post("/create")
@@ -132,3 +133,32 @@ def create_item(item_form: Annotated[ItemModel2, Form()]) -> JSONResponse:
         "message": "Item created successfully",
         "item": ItemResource.model_validate({**created_item, "user": created_item_user})    
     };
+    
+@router.get("/by-name")
+def get_item(name: str) -> JSONResponse:
+    with engine.connect() as conn:
+        stmt = select(item.c.name, item.c.size).where(item.c.name == name);
+        print(stmt);
+        result = conn.execute(stmt).mappings().first();
+    return {
+        "status": status.HTTP_200_OK,
+        "item": result
+    }
+    
+@router.get("/by-name-orm")
+def get_item_orm(name: str) -> JSONResponse:
+    # we can use ORM models with engine connections as well but they wont provide as ORM specific features like relationship mappings etc.
+    # that only works with ORM Session
+    with Session(engine) as session:
+        stmt = select(ItemORM).where(ItemORM.name == name);
+        # execute function returns a rows of tuples where each tuple in this case will be an item object
+        # e.g (Item(name='talha', size='XL', user_id=1),)
+        # if we want to then use the returned rows we will have to do something like row[0] to get the actual object
+        # scalar or scalars helps us here, it unwraps the tuple for us and always returns the first element of the tuple
+        # so we can just simply get the object using 'row'
+        # scalar returns the first element (think of using scalars with first), while scalars provides iterator which we can use to get one/first/all
+        result = session.scalars(stmt).all();
+    return {
+        "status": status.HTTP_200_OK,
+        "item": result
+    }
