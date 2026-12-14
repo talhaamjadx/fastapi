@@ -1,8 +1,9 @@
+from operator import or_
 from pydantic.alias_generators import to_camel
 from enum import Enum
 from fastapi import APIRouter, status, Form;
 from app.database.db_connection import engine;
-from sqlalchemy import text, select, bindparam;
+from sqlalchemy import text, select, bindparam, func, desc;
 from fastapi.responses import JSONResponse;
 from pydantic import BaseModel, Field, ConfigDict;
 from typing import Annotated;
@@ -137,9 +138,11 @@ def create_item(item_form: Annotated[ItemModel2, Form()]) -> JSONResponse:
 @router.get("/by-name")
 def get_item(name: str) -> JSONResponse:
     with engine.connect() as conn:
-        stmt = select(item.c.name, item.c.size).where(item.c.name == name);
+        # we can use chain where next to each other or write them in a single where and just separate them as multiple arguments
+        # for simple equality we can also use "filter_by" instead of where and pass the column name as argument and the value
+        stmt = select(item.c.name, item.c.size).where(or_(item.c.name == name, item.c.size == 'L'));
         print(stmt);
-        result = conn.execute(stmt).mappings().first();
+        result = conn.execute(stmt).mappings().all();
     return {
         "status": status.HTTP_200_OK,
         "item": result
@@ -161,4 +164,62 @@ def get_item_orm(name: str) -> JSONResponse:
     return {
         "status": status.HTTP_200_OK,
         "item": result
+    }
+    
+@router.get("/items-label")
+def get_items_label() -> JSONResponse:
+    with Session(engine) as session:
+        # each item can be assigned a label
+        stmt = select(text("'some article name'"), ItemORM.name.label("article_name")); # we can execute raw sql in select with 'text', if we wish to use column related methods like 'label' we should use 'literal_column' instead of 'text'
+        for row in session.execute(stmt):
+            print(f"Article name: {row.article_name}"); # label can be accessed on rows
+        items = session.execute(stmt).mappings().all();
+    return {
+        "success": status.HTTP_200_OK,
+        "items": items
+    }
+    
+@router.get("/join")
+def get_items_join() -> JSONResponse:
+    with engine.begin() as conn:
+        # sqlalchemy usually infers table from the model placed inside 'select' statement, join_from allows us to explicitly set the tables we want to perform a join on
+        # we can also use a simple "join" instead of "join_from" but it only accepts a single table, the other table is infered from the select
+        # join and join_from do an inner join
+        # the third argument here is the 'ON' clause where we can specify a condition. Normally sqlalchemy infers the ON automatically through foreignkey contraints between the two tables
+        # we can use 'outerjoin' function for a left outer join
+        # we can use 'full' kwarg for a full join
+        # right outer join does not exist in sqlalchemy however we can just fo that by inverting the left and right tables
+        stmt = select(item, user).join_from(item, user, item.c.user_id == user.c.id, isouter=True);
+        items = conn.execute(stmt).mappings().all();
+        # normally SA will infer the from table from the table inside select statement, but in cases like these below we can use "select_from" to set the from table
+        # using it with a simple "join" will set the LEFT table explicitly 
+        stmt2 = select(func.count("*")).select_from(item);
+        count = conn.scalar(stmt2);
+    return {
+        "success": status.HTTP_200_OK,
+        "items": items,
+        "count": count
+    }
+    
+@router.get("/by-order")
+def items_by_order() -> JSONResponse:
+    with Session(engine) as session:
+        stmt = select(ItemORM).order_by(ItemORM.id.desc());
+        items = session.scalars(stmt).all();
+    return {
+        "status": status.HTTP_200_OK,
+        "items": items
+    }
+    
+@router.get("/by-group")
+def items_by_order() -> JSONResponse:
+    with Session(engine) as session:
+        # user table can be aliased and be used by refering to this alternate name
+        aliased_user = user.alias();
+        # grouping and ordering can also use labels which were given in the select statement
+        stmt = select(aliased_user.c.first_name.label("first_name"), func.count(item.c.id).label("total items")).join_from(aliased_user, item).group_by(aliased_user.c.first_name).having(func.count(item.c.id) > 1).order_by(desc("total items"));
+        items = session.execute(stmt).mappings().all();
+    return {
+        "status": status.HTTP_200_OK,
+        "items": items
     }
