@@ -264,3 +264,32 @@ def items_by_cte() -> JSONResponse:
         "status": status.HTTP_200_OK,
         "items": items
     }
+
+@router.get("/by-scalar-subquery")
+def items_by_scalar_subquery() -> JSONResponse:
+    with Session(engine) as session:
+        # the code will return username with the number of items a user has
+        # it works similar to how the /by-subquery and /by-cte work, the only difference is that we avoid using joins with a scalar subquery
+        # subquery returns a table and cannot be used directly inside a select, where clauses, scalar_subquery can be used directly in these clauses
+        # scalar_subquery will always return either zero or one row and that row will always contain one column. Think of how aggregate functions work
+        # regular subqueries are standalone, meaning they can be executed like regular select statements while scalar_subqueries can be dependent
+        # on the outer query that is using the scalar subquery, for this we need to provide context
+        # to the scalar_subquery through "correlate" which tells the scalar_subquery about the table being referenced in the scalar_subquery
+        # we don't need the scalar_subquery to achieve what we did below, we can do something like this:
+        # stmt = stmt = select(func.concat(user.c.first_name, " ", user.c.last_name).label("fullname"), func.count(item.c.id).label("item_count")).where(user.c.id == item.c.user_id).group_by(item.c.user_id);
+        subq = select(func.count(item.c.id)).where(user.c.id == item.c.user_id).scalar_subquery().correlate(user);
+        stmt = select(func.concat(user.c.first_name, " ", user.c.last_name).label("fullname"), subq.label("item_count"));
+        items = session.execute(stmt).mappings().all();
+    return {
+        "status": status.HTTP_200_OK,
+        "items": items
+    }
+    
+@router.get("/test")
+def items_by_scalar_subquery() -> JSONResponse:
+    with Session(engine) as session:
+        pass;
+    return {
+        "status": status.HTTP_200_OK,
+        "items": []
+    }
