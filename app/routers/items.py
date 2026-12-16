@@ -4,6 +4,7 @@ from enum import Enum
 from fastapi import APIRouter, status, Form;
 from app.database.db_connection import engine;
 from sqlalchemy import text, select, bindparam, func, desc;
+from sqlalchemy.orm import aliased;
 from fastapi.responses import JSONResponse;
 from pydantic import BaseModel, Field, ConfigDict;
 from typing import Annotated;
@@ -11,6 +12,7 @@ from app.database.item import item;
 from app.database.user import user;
 from sqlalchemy import insert, select;
 from app.database.orm.models.item import Item as ItemORM;
+from app.database.orm.models.user import User as UserORM;
 
 router = APIRouter(prefix="/items");
 from sqlalchemy.orm import Session; # we can use session in place of engine.connect like Session(engine)
@@ -212,12 +214,51 @@ def items_by_order() -> JSONResponse:
     }
     
 @router.get("/by-group")
-def items_by_order() -> JSONResponse:
+def items_by_group() -> JSONResponse:
     with Session(engine) as session:
         # user table can be aliased and be used by refering to this alternate name
         aliased_user = user.alias();
         # grouping and ordering can also use labels which were given in the select statement
         stmt = select(aliased_user.c.first_name.label("first_name"), func.count(item.c.id).label("total items")).join_from(aliased_user, item).group_by(aliased_user.c.first_name).having(func.count(item.c.id) > 1).order_by(desc("total items"));
+        items = session.execute(stmt).mappings().all();
+    return {
+        "status": status.HTTP_200_OK,
+        "items": items
+    }
+    
+@router.get("/by-subquery")
+def items_by_subquery() -> JSONResponse:
+    with Session(engine) as session:
+        # a subquery can be used with the 'subquery' method. A subquery can only be a SELECT in sql and can be used with other select, insert, update, delete statements
+        # below we are selecting a count of items with unique user_id, we make it unique by grouping by user_id. After it we just order them by the total count in descending order
+        # there is another method called "cte" which in this case would work exactly the same way as a subquery, however the final generated SQL is different
+        # CTE produce queries using WITH statement which sits at the top of the main query, while subquery is inline with parenthesis
+        # CTE helps with reusability of a statment since it sits at the top, it can be refered to with labels and reused in other statements which sit at the bottom
+        # CTE can be DML (insert, update, delete) while subqueries are only SELECT
+        # CTE can be chained and ordered
+        subq = select(func.count(item.c.id).label("total_items"), item.c.user_id).group_by(item.c.user_id).subquery();
+        # in the main statement we are concating the user's name into a fullname and selecting total_items from the subquery. 
+        # make note that a join must be performed between the table returned by a subquery and the main left side table (user table) to get related data between the two tables
+        stmt = select(func.concat(user.c.first_name, " ", user.c.last_name).label("fullname"), subq.c.total_items).join_from(user, subq, user.c.id == subq.c.user_id).order_by(desc("total_items"));
+        print(stmt);
+        items = session.execute(stmt).mappings().all();
+    return {
+        "status": status.HTTP_200_OK,
+        "items": items
+    }
+    
+@router.get("/by-cte")
+def items_by_cte() -> JSONResponse:
+    with Session(engine) as session:
+        subq = select(func.count(ItemORM.id).label("total_items"), ItemORM.user_id).group_by(ItemORM.user_id).cte()
+        stmt = (
+            select(
+                func.concat(UserORM.first_name, " ", UserORM.last_name).label("fullname"),
+                subq.c.total_items,
+            )
+            .join_from(UserORM, subq, UserORM.id == subq.c.user_id)
+            .order_by(desc(subq.c.total_items))
+        )
         items = session.execute(stmt).mappings().all();
     return {
         "status": status.HTTP_200_OK,
