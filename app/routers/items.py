@@ -291,8 +291,27 @@ def items_by_lateral_subquery() -> JSONResponse:
         # lateral subqueries are used when we need to correlate a subquery to the table from the parent query in this case 'user'
         # without lateral we will not be able to reference the user table inside the subquery
         # in simple SQL terms lateral subquery can reference tables from the preceding FROM clause
-        subq = select(item.c.id, item.c.user_id).where(item.c.user_id == user.c.id).order_by(item.c.id.desc()).limit(2).lateral();
-        stmt = select(func.concat(user.c.first_name, " ", user.c.last_name).label("fullname"), subq.c.id.label("item_id")).outerjoin(subq, true());
+        subq = select(item.c.id, item.c.name, item.c.user_id).where(item.c.user_id == user.c.id).order_by(item.c.id.desc()).limit(2).lateral();
+        stmt = select(func.concat(user.c.first_name, " ", user.c.last_name).label("fullname"), subq.c.id.label("item_id"), subq.c.name).outerjoin(subq, true());
+        items = session.execute(stmt).mappings().all();
+    return {
+        "status": status.HTTP_200_OK,
+        "items": items
+    }
+    
+@router.get("/by-without-lateral-subquery")
+def items_by_without_lateral_subquery() -> JSONResponse:
+    with Session(engine) as session:
+        # below is an example of the same query but without the use of lateral, we are essentially trying to grab the top two highest ranked order of each individual user
+        # current_item will act as the item from the main query and other_item will act as the item to perform aggregate against
+        # we are aggregating counts of an items which have a higher rank than the current item. If rank for an item is less then 2 then it would mean that that item
+        # only has 1 or no items ranked higher than itself and this check happens in the ON clause (join_from third argument)
+        # we use an left outer join here because we want all the users even if they have no items
+        # with lateral this is a straight forward query, we can automatically filter out rows for a particular user from the user of outer query
+        current_item = item.alias("current_item");
+        other_item = item.alias("other_item");
+        higher_items = select(func.count(other_item.c.id)).where(other_item.c.user_id == current_item.c.user_id, current_item.c.id < other_item.c.id).scalar_subquery().correlate(current_item);
+        stmt = select(func.concat(user.c.first_name, " ", user.c.last_name).label("fullname"), current_item.c.name, current_item.c.id).join_from(user, current_item, (current_item.c.user_id == user.c.id) & (higher_items < 2), isouter=True);
         items = session.execute(stmt).mappings().all();
     return {
         "status": status.HTTP_200_OK,
