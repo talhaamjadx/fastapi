@@ -3,7 +3,7 @@ from pydantic.alias_generators import to_camel
 from enum import Enum
 from fastapi import APIRouter, status, Form;
 from app.database.db_connection import engine;
-from sqlalchemy import text, select, bindparam, func, desc, true;
+from sqlalchemy import text, select, bindparam, func, desc, true, union;
 from sqlalchemy.orm import aliased;
 from fastapi.responses import JSONResponse;
 from pydantic import BaseModel, Field, ConfigDict;
@@ -313,6 +313,22 @@ def items_by_without_lateral_subquery() -> JSONResponse:
         higher_items = select(func.count(other_item.c.id)).where(other_item.c.user_id == current_item.c.user_id, current_item.c.id < other_item.c.id).scalar_subquery().correlate(current_item);
         stmt = select(func.concat(user.c.first_name, " ", user.c.last_name).label("fullname"), current_item.c.name, current_item.c.id).join_from(user, current_item, (current_item.c.user_id == user.c.id) & (higher_items < 2), isouter=True);
         items = session.execute(stmt).mappings().all();
+    return {
+        "status": status.HTTP_200_OK,
+        "items": items
+    }
+    
+@router.get("/by-union")
+def items_by_without_lateral_subquery() -> JSONResponse:
+    with Session(engine) as session:
+        # union combines the results from both selects and removes duplicates
+        # union_all works the same except it retains duplicates
+        # intersect returns rows that are matching in both selects, intersect_all retains duplicates
+        # except_ only returns rows from the first select which are not present in the second select
+        select_1 = select(item.c.id, item.c.name).where(item.c.name.like("polo republica"));
+        select_2 = select(item.c.id, item.c.name).where(item.c.name.like("engine"));
+        u = union(select_1, select_2);
+        items = session.execute(u).mappings().all();
     return {
         "status": status.HTTP_200_OK,
         "items": items
