@@ -3,7 +3,7 @@ from pydantic.alias_generators import to_camel
 from enum import Enum
 from fastapi import APIRouter, status, Form;
 from app.database.db_connection import engine;
-from sqlalchemy import text, select, bindparam, func, desc;
+from sqlalchemy import text, select, bindparam, func, desc, true;
 from sqlalchemy.orm import aliased;
 from fastapi.responses import JSONResponse;
 from pydantic import BaseModel, Field, ConfigDict;
@@ -279,6 +279,20 @@ def items_by_scalar_subquery() -> JSONResponse:
         # stmt = stmt = select(func.concat(user.c.first_name, " ", user.c.last_name).label("fullname"), func.count(item.c.id).label("item_count")).where(user.c.id == item.c.user_id).group_by(item.c.user_id);
         subq = select(func.count(item.c.id)).where(user.c.id == item.c.user_id).scalar_subquery().correlate(user);
         stmt = select(func.concat(user.c.first_name, " ", user.c.last_name).label("fullname"), subq.label("item_count"));
+        items = session.execute(stmt).mappings().all();
+    return {
+        "status": status.HTTP_200_OK,
+        "items": items
+    }
+    
+@router.get("/by-lateral-subquery")
+def items_by_lateral_subquery() -> JSONResponse:
+    with Session(engine) as session:
+        # lateral subqueries are used when we need to correlate a subquery to the table from the parent query in this case 'user'
+        # without lateral we will not be able to reference the user table inside the subquery
+        # in simple SQL terms lateral subquery can reference tables from the preceding FROM clause
+        subq = select(item.c.id, item.c.user_id).where(item.c.user_id == user.c.id).order_by(item.c.id.desc()).limit(2).lateral();
+        stmt = select(func.concat(user.c.first_name, " ", user.c.last_name).label("fullname"), subq.c.id.label("item_id")).outerjoin(subq, true());
         items = session.execute(stmt).mappings().all();
     return {
         "status": status.HTTP_200_OK,
